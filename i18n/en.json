@@ -1,0 +1,13 @@
+{
+  "title": "Pinch",
+  "tooltip.on": "Pinch is on",
+  "tooltip.off": "Pinch is off",
+  "working": "Getting ready…",
+  "motion": "Motion",
+  "size": "Size",
+  "time": "Time",
+  "light": "Light the landing spot",
+  "px": "%1 px",
+  "ms": "%1 ms",
+  "hint": "Hold Super and drag a tile"
+}

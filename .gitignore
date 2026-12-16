@@ -1,0 +1,4 @@
+*.lock
+*.bak
+*.so
+__pycache__/

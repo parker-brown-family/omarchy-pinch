@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "brownfamilysports.pinch",
+  "name": "Pinch",
+  "version": "0.1.0",
+  "author": "Parker Brown",
+  "license": "MIT",
+  "description": "Super + drag a tile and it shrinks into your hand, swings as you carry it, and springs open where you drop it.",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": {
+    "displayName": "Pinch",
+    "description": "How a dragged tile shrinks: the motion, the size and the speed",
+    "category": "Appearance",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

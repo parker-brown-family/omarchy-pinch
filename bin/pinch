@@ -1,0 +1,65 @@
+#!/bin/bash
+# Omarchy Pinch. Run it with no arguments for what it can do.
+set -uo pipefail
+root=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd -P)
+state="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy-pinch"; cache="${XDG_CACHE_HOME:-$HOME/.cache}/omarchy-pinch"
+own="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy-pinch/motions"; so="$cache/pinch.so"; carrying="$state/carrying"
+mkdir -p "$state" "$cache"
+bench() { lua "$root/lua/bench.lua" "$root" "$@"; }
+loaded() { [[ "$(hyprctl pinch 2>/dev/null)" == '{"on"'* ]]; }
+problem() { if [[ -n "${1:-}" ]]; then printf '%s\n' "$1" | tee "$state/problem" >&2; else rm -f "$state/problem"; fi; }
+stale() { [[ ! -f "$so" || /usr/bin/Hyprland -nt "$so" ]] || [[ -n "$(find "$root/native" -newer "$so" -type f)" ]]; }
+build() {   # a compositor plugin fits one build of Hyprland, so it is made here and made again after an update
+  (flock 9; stale || exit 0; "$root/native/build.sh" "$so" >"$cache/build.log" 2>&1) 9>"$cache/lock" ||
+    { problem "Pinch could not be built for this Hyprland, so dragging works the ordinary way. The reason is in $cache/build.log"; return 1; }
+}
+current() { [[ "$(hyprctl pinch 2>/dev/null | jq -r '.build // empty' 2>/dev/null)" == "$("$root/native/stamp.sh")" ]]; }
+load() {
+  loaded && current && { hyprctl pinch reload >/dev/null; return 0; }
+  build || return 1
+  if loaded; then                                      # an older one is running: this is how an update goes live
+    hyprctl plugin unload "$so" >/dev/null
+    loaded && { problem "Hyprland is still running an older Pinch and would not let go of it. Log out and in to get the new one."; return 1; }
+  fi
+  local said; : >"$carrying"                           # still there afterwards only if Hyprland went down with it
+  said=$(hyprctl plugin load "$so" 2>&1); rm -f "$carrying"
+  loaded || { problem "Hyprland would not load Pinch: $said"; return 1; }
+}
+case "${1:-}" in
+  on)     rm -f "$carrying"; problem ""; if load; then bench set on true && hyprctl pinch reload >/dev/null; else bench set on false; exit 1; fi ;;
+  off)    bench set on false; problem ""; loaded && hyprctl pinch reload >/dev/null; true ;;
+  start)  # the bar runs this as it starts, once for each screen. It never swaps a build that is running: that is the switch's job.
+    exec 8>"$cache/start"; flock 8
+    loaded && exit 0
+    [[ "$(bench get | jq -r .settings.on)" == true ]] || exit 0
+    if [[ -e "$carrying" ]]; then
+      rm -f "$carrying"; bench set on false
+      problem "Hyprland went down while Pinch was starting or carrying a tile, so Pinch is off. Turn it on here to try again."
+      notify-send "Pinch is off" "Hyprland went down while it was starting or carrying a tile." 2>/dev/null; exit 1
+    fi
+    load ;;
+  set)    bench set "${2:-}" "${3:-}" && { loaded && hyprctl pinch reload >/dev/null; true; } ;;
+  status) live=$(loaded && hyprctl pinch || echo null)
+          bench get | jq -c --argjson live "$live" --arg problem "$(cat "$state/problem" 2>/dev/null)" '. + {live: $live, problem: $problem}' ;;
+  list)   bench list ;;
+  check)  bench check ${2:+"$2"} ;;
+  draw)   svg=$(mktemp --suffix=.svg); bench draw "${2:?which motion?}" "$svg" && rsvg-convert "$svg" -o "${3:?where to?}"; r=$?; rm -f "$svg"; exit $r ;;
+  new)    [[ "${2:-}" =~ ^[a-z0-9-]+$ ]] || { echo "a name in small letters, digits and dashes" >&2; exit 1; }
+          f="$own/$2.lua"; [[ -e "$f" || -e "$root/motions/$2.lua" ]] && { echo "there is already a motion called $2" >&2; exit 1; }
+          mkdir -p "$own"; n="${2//-/ }"; sed "s/@NAME@/${n^}/" "$root/lua/new.lua" >"$f"; echo "$f" ;;
+  unload) loaded && hyprctl plugin unload "$so" ;;
+  build)  build ;;
+  *)      cat <<'TEXT'
+pinch on | off              dragged tiles shrink into your hand, or do not
+pinch status                everything, as JSON
+pinch set KEY VALUE         motion NAME, size PX, ms TIME, light on|off, slow TIMES, or a knob like dangle.swing
+pinch list                  the motions and their knobs
+
+pinch new NAME              start a motion of your own; motions/README.md has the rest
+pinch check [NAME]          play a whole drag against it and say what is wrong
+pinch draw NAME OUT.png     a picture of eighteen moments of that drag
+
+pinch start                 what the bar runs as it starts: loads Pinch if it was left on
+pinch build | unload        the part that lives inside Hyprland
+TEXT
+esac
