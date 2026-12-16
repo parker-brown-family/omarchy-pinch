@@ -53,6 +53,8 @@ Switch it off and take it out of Hyprland, then remove the plugin:
 omarchy plugin remove brownfamilysports.pinch
 ```
 
+If you skip the first line, Pinch goes on working until you next log in.
+
 Three folders of Pinch's own are left. Delete them if you are done with it; the last one holds any motions you made.
 
 ```bash
