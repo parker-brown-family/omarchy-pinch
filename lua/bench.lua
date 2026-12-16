@@ -4,27 +4,39 @@ local here, cmd, id, out = arg[1], arg[2], arg[3], arg[4]
 local dirs = { here .. "/motions", (os.getenv("XDG_CONFIG_HOME") or os.getenv("HOME") .. "/.config") .. "/omarchy-pinch/motions" }
 local kit = assert(loadfile(here .. "/lua/kit.lua"))()
 local H = assert(loadfile(here .. "/lua/host.lua"))(kit)
+-- A motion is held back here as it is inside Hyprland. bin/pinch limits the memory and the whole run's time.
+local clock, held, HOOK, BUDGET = os.clock, collectgarbage, debug.sethook, .05
+local timing = false             -- watching costs more than most motions do, so one that has passed is timed without it
 for k, f in pairs(H) do          -- inside Hyprland there is no string library, so s:upper() has to fail here too
   H[k] = function(...)
     local mt = getmetatable(""); local had = mt.__index; mt.__index = nil
-    local r = table.pack(pcall(f, ...)); mt.__index = had
-    if not r[1] then error(r[2], 0) end
-    return table.unpack(r, 2, r.n)
+    local stop = clock() + BUDGET
+    local most = held("count") + 32 * 1024
+    if not timing then HOOK(function() if clock() > stop then error("took too long", 0) elseif held("count") > most then error("uses too much memory", 0) end end, "", 20) end
+    local fine, r = pcall(function(...) return table.pack(f(...)) end, ...); HOOK(); mt.__index = had
+    if not fine then held(); error(r, 0) end     -- what it took is given back before the next one is read
+    return table.unpack(r, 1, r.n)
   end
 end
 
 local function quote(s) return "'" .. s:gsub("'", "'\\''") .. "'" end
+local function slurp(path, kb)   -- an ordinary file of at most so many KB, or nothing: a pipe would be waited on for ever
+  local find = io.popen(("find -L %s -maxdepth 0 -type f -size -%d 2>/dev/null"):format(quote(path), kb * 2 + 1)); local there = find:read(1); find:close()
+  local f = there and io.open(path); if not f then return nil end
+  local s = f:read(kb * 1024 + 1) or ""; f:close()
+  return #s <= kb * 1024 and s or nil
+end
 local function files()           -- a file of yours with the same name replaces the one that ships
-  local at = {}
+  local at, count = {}, 0
   for _, d in ipairs(dirs) do
     for f in io.popen("ls " .. quote(d) .. " 2>/dev/null"):lines() do
-      local n = f:match("^([%w-]+)%.lua$")
-      if n then at[n] = d .. "/" .. f end
+      local name = f:match("^([%w-]+)%.lua$")
+      if name and count < 100 then at[name], count = d .. "/" .. f, count + 1 end
     end
   end
   return at
 end
-local function read(n, path) local f = assert(io.open(path)); local s = f:read("a"); f:close(); local ok, m, why = pcall(H.read, n, s); if ok then return m, why end; return nil, m end
+local function read(n, path) local s = slurp(path, 1024); if not s then return nil, n .. ".lua is not an ordinary file of at most 1 MB" end; local ok, m, why = pcall(H.read, n, s); if ok then return m, why end; return nil, m end
 
 local FULL, LAND = { x = 20, y = 30, w = 780, h = 940 }, { x = 805, y = 505, w = 775, h = 465 }
 -- A whole drag at 60 frames a second: pick up at 200 ms, a throw to the right, a stop, a landing.
@@ -66,8 +78,9 @@ local function check(n, path)
     last = { x0, y0, x1, y1 }
   end)
   if not ok then return err end
-  local a = os.clock(); for _ = 1, 10 do drag(m, function() end) end
-  local ms = (os.clock() - a) / 1040 * 1000
+  timing = true; local a = os.clock(); local fine, oops = pcall(function() for _ = 1, 10 do drag(m, function() end) end end)
+  local ms = (os.clock() - a) / 1040 * 1000; timing = false
+  if not fine then return oops end
   if ms > 1 then return ("a frame takes %.1f ms of Hyprland's time, and the limit is 1"):format(ms) end
   return nil, ms, m
 end
@@ -84,7 +97,10 @@ local function list()
   local all, broken = {}, {}
   for n, p in pairs(files()) do
     local m, why = read(n, p)
-    if m then all[#all + 1] = { id = n, name = m.name, about = m.about, order = m.order, knobs = m.knobs, file = p } else broken[#broken + 1] = { id = n, why = why } end
+    if m then
+      local knobs = {}; for i, k in ipairs(m.knobs) do knobs[i] = { id = k.id, name = k.name, min = k.min, max = k.max, step = k.step, default = k.default } end
+      all[#all + 1] = { id = n, name = m.name, about = m.about, order = m.order, knobs = knobs, file = p }
+    else broken[#broken + 1] = { id = n, why = why } end
   end
   table.sort(all, function(a, b) if a.order ~= b.order then return a.order < b.order end return a.name < b.name end)
   return all, broken
@@ -94,11 +110,29 @@ end
 local FIRST = { on = false, motion = "dangle", size = 215, ms = 360, light = true, slow = 1 }
 local LIMIT = { size = { 32, 400 }, ms = { 40, 2000 }, slow = { 1, 20 } }
 local STATE = (os.getenv("XDG_STATE_HOME") or os.getenv("HOME") .. "/.local/state") .. "/omarchy-pinch"
-local function settings()
-  local f = loadfile(STATE .. "/settings.lua", "t", {})
-  local ok, s = pcall(f or function() return {} end)
-  s = ok and type(s) == "table" and s or {}
-  for k, v in pairs(FIRST) do if type(s[k]) ~= type(v) then s[k] = v end end
+-- The file is data and is never run: native/lua_host.hpp has the rules, and reads it by the same ones.
+local function parse(s)
+  local o, n, at = {}, 0, s:match("^%s*return%s*{%s*()")
+  while at and s:sub(at, at) ~= "}" do
+    local k, v = s:match('^%["([%w._-]+)"%]%s*=%s*()', at); if not k then k, v = s:match("^([%w._-]+)%s*=%s*()", at) end
+    if not k or #k > 80 or n >= 256 then return {} end
+    local word, after = s:match('^"([%w_-]+)"()', v)
+    if word then if #word > 80 then return {} end; o[k] = word
+    else
+      word, after = s:match("^([%w.+-]+)()", v); local x = tonumber(word)
+      if word == "true" then o[k] = true elseif word == "false" then o[k] = false
+      elseif x and word:match("^%-?[%d.][%d.eE+-]*$") and math.abs(x) < math.huge then o[k] = x else return {} end
+    end
+    n = n + 1; local comma, rest = s:match("^%s*(,?)%s*()", after); at = rest
+    if comma == "" and s:sub(at, at) ~= "}" then return {} end
+  end
+  return at and s:match("^}%s*$", at) and o or {}
+end
+local function settings()        -- only what Pinch knows, and only where it may be
+  local raw, s = parse(slurp(STATE .. "/settings.lua", 16) or ""), {}
+  for k, v in pairs(FIRST) do if type(raw[k]) == type(v) then s[k] = raw[k] else s[k] = v end end
+  for k, at in pairs(LIMIT) do s[k] = kit.clamp(s[k], at[1], at[2]) end
+  for k, v in pairs(raw) do if type(v) == "number" and k:match("^[%w-]+%.[%w_-]+$") then s[k] = v end end
   return s
 end
 

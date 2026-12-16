@@ -11,7 +11,7 @@ Read `motions/README.md`. A motion is one Lua file; `bin/pinch new`, `check` and
 - `motions/` the motions. `lua/kit.lua` what they can call. `lua/host.lua` runs one, for Hyprland and for `bin/pinch` alike.
 - `native/pinch.cpp` the plugin inside Hyprland: when a drag starts and stops, drawing, the landing light. `native/lua_host.hpp` the limits a motion runs under. `native/mesh.hpp` the geometry. A shell plugin cannot change how a window is drawn, which is why this half exists.
 - `BarWidget.qml` the settings panel. It draws what `bin/pinch status` says, so it needs no change for a new motion or knob.
-- `bin/pinch` owns the settings file (`~/.local/state/omarchy-pinch/settings.lua`), the build, and `start`, which the bar runs as it starts.
+- `bin/pinch` owns the settings file (`~/.local/state/omarchy-pinch/settings.lua`). It looks like Lua and is read as data, never run, by two readers that must agree: `MotionHost::settings` and `parse` in `lua/bench.lua`. `tests/files.py` gives both the same files. `bin/pinch` also owns the build, and `start`, which the bar runs as it starts.
 
 ## Testing
 
@@ -24,7 +24,7 @@ lua tests/pendulum.lua && bin/pinch check
 g++ -std=c++23 -fsanitize=address,undefined tests/host.cpp -o /tmp/pinch-host -llua && /tmp/pinch-host "$PWD" /tmp/pinch-host-config
 ```
 ```bash
-python3 tests/check.py && python3 tests/panel.py && python3 tests/pixels.py && python3 tests/start.py
+python3 tests/files.py && python3 tests/check.py && python3 tests/panel.py && python3 tests/pixels.py && python3 tests/start.py
 ```
 
 `pixels.py` reads finished frames: what the plugin says about itself is not proof of what is on the screen. `tests/pace.py` prints what each frame costs and has no pass or fail. The rig fakes a graphics path for NVIDIA in `tests/headless-gpu.cpp`.

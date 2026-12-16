@@ -3,6 +3,7 @@
 #pragma once
 #include <algorithm>
 #include <cerrno>
+#include <charconv>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -14,6 +15,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <time.h>
 #include <lua.hpp>
@@ -85,23 +87,43 @@ class MotionHost {
         return true;
     }
 
-    // A settings file is `return { key = value, … }`, read here for the same reasons motions are.
+    // The settings file is written as a Lua table and is only ever read as data, never run: `return { ["key"] = value, … }`,
+    // where a value is a number, true, false or a short name in quotes. Anything else in it, or too much, and none of it counts.
+    // lua/bench.lua reads it by the same rules.
     static bool settings(const std::string& path, std::map<std::string, double>& num, std::map<std::string, std::string>& str) {
         std::string src;
-        if (!slurp(path, src)) return false;
-        lua_State* S = luaL_newstate();
-        watch(S);
-        const bool ok = luaL_loadbufferx(S, src.data(), src.size(), "@settings.lua", "t") == LUA_OK && lua_pcall(S, 0, 1, 0) == LUA_OK && lua_istable(S, -1);
-        if (ok)
-            for (lua_pushnil(S); lua_next(S, -2); lua_pop(S, 1)) {
-                if (lua_type(S, -2) != LUA_TSTRING) continue;
-                const std::string k = lua_tostring(S, -2);
-                if (lua_isboolean(S, -1)) num[k] = lua_toboolean(S, -1);
-                else if (lua_type(S, -1) == LUA_TNUMBER) num[k] = lua_tonumber(S, -1);
-                else if (lua_type(S, -1) == LUA_TSTRING) str[k] = lua_tostring(S, -1);
+        if (!slurp(path, src, 16 << 10)) return false;
+        std::string_view s = src;
+        const auto skip = [&] { s.remove_prefix(std::min(s.find_first_not_of(" \t\r\n"), s.size())); };
+        const auto take = [&](std::string_view t) { skip(); if (!s.starts_with(t)) return false; s.remove_prefix(t.size()); return true; };
+        const auto word = [&](std::string_view extra) {      // a key, or a short name
+            size_t n = 0;
+            while (n < s.size() && ((s[n] >= 'a' && s[n] <= 'z') || (s[n] >= 'A' && s[n] <= 'Z') || (s[n] >= '0' && s[n] <= '9') || extra.contains(s[n]))) ++n;
+            const std::string w(s.substr(0, n)); s.remove_prefix(n);
+            return n <= 80 ? w : std::string();
+        };
+        std::map<std::string, double> n; std::map<std::string, std::string> t;
+        if (!take("return") || !take("{")) return false;
+        while (!take("}")) {
+            if (n.size() + t.size() >= 256) return false;
+            const bool boxed = take("[\"");
+            if (!boxed) skip();
+            const std::string k = word("._-");
+            if (k.empty() || (boxed && !take("\"]")) || !take("=")) return false;
+            if (take("\"")) { const std::string v = word("_-"); if (v.empty() || !s.starts_with('"')) return false; s.remove_prefix(1); t[k] = v; }
+            else if (take("true")) n[k] = 1;
+            else if (take("false")) n[k] = 0;
+            else {
+                double v = 0; const auto [end, bad] = std::from_chars(s.data(), s.data() + s.size(), v);
+                if (bad != std::errc{} || !std::isfinite(v)) return false;
+                s.remove_prefix(end - s.data()); n[k] = v;
             }
-        lua_close(S);
-        return ok;
+            if (!take(",")) { if (!take("}")) return false; break; }
+        }
+        skip();
+        if (!s.empty()) return false;
+        num = std::move(n); str = std::move(t);
+        return true;
     }
 
     static std::string dir(const char* xdg, const char* fallback) {
@@ -112,8 +134,7 @@ class MotionHost {
   private:
     static std::string user() { return dir("XDG_CONFIG_HOME", "/.config") + "/motions"; }
     // Opened once and checked by what was opened, so a pipe or a file that keeps growing cannot hold Hyprland up.
-    static bool slurp(const std::string& p, std::string& out) {
-        constexpr size_t MOST = 1 << 20;
+    static bool slurp(const std::string& p, std::string& out, const size_t MOST = 1 << 20) {
         const int f = ::open(p.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY);
         if (f < 0) return false;
         struct stat st{};

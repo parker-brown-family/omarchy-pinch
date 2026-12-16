@@ -9,6 +9,13 @@ int n = 0;
 void ok(bool c, const std::string& what) { std::cout << (c ? "ok  " : "NO  ") << what << "\n"; if (!c) ++n; }
 int main(int, char** v) {
     const std::string root = v[1], cfg = v[2];
+    if (root == "settings") {              // tests/files.py: what the compositor makes of a settings file
+        std::map<std::string, double> num; std::map<std::string, std::string> str;
+        std::cout << (MotionHost::settings(cfg, num, str) ? "read" : "refused");
+        for (const auto& [k, x] : num) std::cout << "\n" << k << " " << x;
+        for (const auto& [k, x] : str) std::cout << "\n" << k << " " << x;
+        return 0;
+    }
     setenv("XDG_CONFIG_HOME", cfg.c_str(), 1);
     fs::create_directories(cfg + "/omarchy-pinch/motions");
     const auto put = [&](const std::string& id, const std::string& body) { std::ofstream(cfg + "/omarchy-pinch/motions/" + id + ".lua") << body; };

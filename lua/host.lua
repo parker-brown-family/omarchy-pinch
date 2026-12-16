@@ -22,13 +22,16 @@ function H.read(id, source)
   if not chunk then return nil, why end
   local m = chunk()
   if type(m) ~= "table" then return nil, id .. ".lua must return a table" end
-  if type(m.name) ~= "string" then return nil, id .. ".lua needs a name" end
+  if type(m.name) ~= "string" or #m.name > 40 then return nil, id .. ".lua needs a name, of 40 letters at most" end
   if type(m.frame) ~= "function" then return nil, id .. ".lua needs a frame function" end
   m.id, m.about, m.order, m.knobs = id, m.about or "", m.order or 100, m.knobs or {}
+  if type(m.about) ~= "string" or #m.about > 200 or not finite(m.order) then return nil, id .. ".lua: about is a line of text, and order is a number" end
+  if type(m.knobs) ~= "table" or #m.knobs > 12 then return nil, id .. ".lua: knobs is a list, of 12 at most" end
   for _, k in ipairs(m.knobs) do
-    if type(k.id) ~= "string" or type(k.name) ~= "string" or not (finite(k.min) and finite(k.max) and finite(k.default) and k.min < k.max) then
+    if type(k) ~= "table" or type(k.id) ~= "string" or #k.id > 40 or type(k.name) ~= "string" or #k.name > 40 or not (finite(k.min) and finite(k.max) and finite(k.default) and k.min < k.max) then
       return nil, id .. ".lua has a knob without id, name, min, max and default"
     end
+    if k.step ~= nil and not finite(k.step) then return nil, id .. ".lua: the step of the knob " .. k.id .. " is not a number" end
     if k.default < k.min or k.default > k.max then return nil, id .. ".lua: the knob " .. k.id .. " starts outside its own range" end
   end
   return m

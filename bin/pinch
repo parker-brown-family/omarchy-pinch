@@ -5,7 +5,10 @@ root=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd -P)
 state="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy-pinch"; cache="${XDG_CACHE_HOME:-$HOME/.cache}/omarchy-pinch"
 own="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy-pinch/motions"; so="$cache/pinch.so"; carrying="$state/carrying"
 mkdir -p "$state" "$cache"
-bench() { lua "$root/lua/bench.lua" "$root" "$@"; }
+bench() {   # no motion and no file can hold the panel up: so much memory, so much time, and that is all
+  local most=10; [[ "$1" == check || "$1" == draw ]] && most=60
+  (ulimit -v 262144; exec timeout -k 1 "$most" lua "$root/lua/bench.lua" "$root" "$@")
+}
 loaded() { [[ "$(hyprctl pinch 2>/dev/null)" == '{"on"'* ]]; }
 problem() { if [[ -n "${1:-}" ]]; then printf '%s\n' "$1" | tee "$state/problem" >&2; else rm -f "$state/problem"; fi; }
 stale() { [[ ! -f "$so" || /usr/bin/Hyprland -nt "$so" ]] || [[ -n "$(find "$root/native" -newer "$so" -type f)" ]]; }
