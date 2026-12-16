@@ -67,6 +67,7 @@ rm -r ~/.config/omarchy-pinch
 ## What it needs and what it touches
 
 - Omarchy with Hyprland 0.57, and `g++`, `pkg-config`, `lua`, `jq` and Hyprland's own headers. Omarchy comes with all of them.
+  Two more are used if they are there: `rsvg-convert` to draw a motion of your own, and `notify-send` to say that Pinch has switched itself off.
 - It writes only to the three folders above. It does not edit your Hyprland or Omarchy settings, ask for a password or go online.
 - After a Hyprland update it builds itself again. If that fails, dragging works the ordinary way and the panel says why.
 - After a Pinch update, switch it off and on once to get the new version.
